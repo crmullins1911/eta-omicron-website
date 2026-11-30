@@ -84,7 +84,7 @@ redeploy if you want search engines to see them right away.
 | Chapter House page | `site_content` (keys `chapter_house_*`) | Hours: one line each, `Saturdays \| 10:00 AM – 2:00 PM`. |
 | Home page big photo/video and news photo | `site_content` (keys `home_*`) | Paste a link (a Media page file link works). `.mp4` links play as video. |
 | Committee pages → documents | `committee_documents` | `committee_slug` (end of the page address), `title`, `file_url`, `category`. |
-| Brothers Only → Meeting Minutes | `meeting_minutes` | `meeting_date`, `title`, `summary`, `file_url`. Members only. |
+| Brothers Only → Meeting Minutes | `meeting_minutes` | Officers use "+ Add minutes" in Brothers Only. PDFs go in the private `minutes` bucket (run `20261129_private_meeting_minutes.sql` once); only signed-in brothers can open them. |
 | Brothers Only → Financial Standing | *(automatic)* | Reads dues from the member app (`members`, `dues_payments`). |
 | Events | `events` (member app) | Turn on "Show on public website" in the app. |
 | Media | `media_items` | Officers use "Add Photos & Videos" in Brothers Only. |

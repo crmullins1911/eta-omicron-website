@@ -5,7 +5,8 @@ import { DUES_SCHEDULE, DEFAULT_DUES, duesCategoryFor, money } from '../data/due
 // Brothers Only dashboard panels.
 //   FinancialStanding: the signed-in brother's dues for this year, from the member app's records
 //                      (members + dues_payments). Nothing to enter here; it updates when dues are paid.
-//   MeetingMinutes:    the "meeting_minutes" table (Supabase > Table Editor), members only.
+//   MeetingMinutes:    the "meeting_minutes" table, members only. PDFs sit in the private "minutes" bucket;
+//                      officers post them with the "+ Add minutes" form.
 
 const card = 'p-6 rounded-lg border border-ink/10 bg-plum/60'
 const APP_URL = 'https://app.etaomicron.org'
@@ -106,16 +107,51 @@ function DuesSchedule({ highlight }) {
   )
 }
 
-export function MeetingMinutes() {
-  const state = useSupabaseLoad(async (supabase) => {
-    const { data, error } = await supabase
+// Minutes PDFs live in the private "minutes" bucket (supabase/migrations/20261129_private_meeting_minutes.sql).
+// Each time the list loads we ask Supabase for signed links, which it only hands to signed-in brothers.
+const MINUTES_BUCKET = 'minutes'
+const SIGNED_LINK_SECONDS = 4 * 60 * 60
+const MAX_MINUTES_BYTES = 25 * 1024 * 1024
+
+async function loadMinutes(supabase) {
+  let { data, error } = await supabase
+    .from('meeting_minutes')
+    .select('id,meeting_date,title,summary,file_url,storage_path')
+    .order('meeting_date', { ascending: false })
+    .limit(12)
+  if (error && /storage_path/.test(error.message || '')) {
+    // Private-minutes SQL not run yet: fall back to the original columns.
+    ;({ data, error } = await supabase
       .from('meeting_minutes')
       .select('id,meeting_date,title,summary,file_url')
       .order('meeting_date', { ascending: false })
-      .limit(12)
-    if (error) throw error
-    return data || []
-  }, [])
+      .limit(12))
+  }
+  if (error) throw error
+  const rows = data || []
+  const paths = rows.map((m) => m.storage_path).filter(Boolean)
+  if (paths.length) {
+    const { data: signed } = await supabase.storage.from(MINUTES_BUCKET).createSignedUrls(paths, SIGNED_LINK_SECONDS)
+    const byPath = new Map((signed || []).filter((s) => s.signedUrl).map((s) => [s.path, s.signedUrl]))
+    for (const m of rows) if (m.storage_path) m.link = byPath.get(m.storage_path) || ''
+  }
+  for (const m of rows) if (!m.storage_path) m.link = m.file_url
+  return rows
+}
+
+export function MeetingMinutes({ isOfficer = false }) {
+  const [reloadKey, setReloadKey] = useState(0)
+  const state = useSupabaseLoad(loadMinutes, [reloadKey])
+  const reload = () => setReloadKey((k) => k + 1)
+
+  async function remove(m) {
+    if (!window.confirm(`Remove the ${formatDate(m.meeting_date)} minutes from Brothers Only?`)) return
+    const supabase = await getSupabase()
+    const { error } = await supabase.from('meeting_minutes').delete().eq('id', m.id)
+    if (error) return window.alert('Couldn’t remove it. Make sure your account is marked as an officer.')
+    if (m.storage_path) await supabase.storage.from(MINUTES_BUCKET).remove([m.storage_path])
+    reload()
+  }
 
   return (
     <div className={card}>
@@ -134,17 +170,164 @@ export function MeetingMinutes() {
                 <p className="text-xs text-ink/60 whitespace-nowrap">{formatDate(m.meeting_date)}</p>
               </div>
               {m.summary && <p className="mt-1 text-sm text-ink/75 whitespace-pre-line">{m.summary}</p>}
-              {m.file_url && (
-                <a href={m.file_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm font-semibold text-gold hover:text-gold-light">
-                  Open minutes →
-                </a>
-              )}
+              <div className="mt-1 flex items-center gap-4">
+                {m.link && (
+                  <a href={m.link} target="_blank" rel="noreferrer" className="text-sm font-semibold text-gold hover:text-gold-light">
+                    Open minutes →
+                  </a>
+                )}
+                {m.storage_path && !m.link && (
+                  <button type="button" onClick={reload} className="text-sm text-ink/70 underline">
+                    Link expired, refresh
+                  </button>
+                )}
+                {isOfficer && (
+                  <button type="button" onClick={() => remove(m)} className="text-xs text-ink/50 hover:text-red-300">
+                    Remove
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
       )}
+      {isOfficer && <MinutesUpload onPosted={reload} />}
     </div>
   )
+}
+
+// Officers only (the dashboard hides it for everyone else; the database enforces it too).
+function MinutesUpload({ onPosted }) {
+  const [open, setOpen] = useState(false)
+  const [file, setFile] = useState(null)
+  const [date, setDate] = useState('')
+  const [title, setTitle] = useState('Chapter Meeting')
+  const [summary, setSummary] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState(null)
+
+  function pick(e) {
+    const f = e.target.files?.[0] || null
+    setStatus(null)
+    if (f && f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) {
+      e.target.value = ''
+      return setStatus({ kind: 'error', text: 'Minutes must be a PDF.' })
+    }
+    if (f && f.size > MAX_MINUTES_BYTES) {
+      e.target.value = ''
+      return setStatus({ kind: 'error', text: 'That PDF is over 25 MB. Compress it and try again.' })
+    }
+    setFile(f)
+    if (f && !date) {
+      const guess = guessDate(f.name)
+      if (guess) setDate(guess)
+    }
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    if (!file) return setStatus({ kind: 'error', text: 'Choose the minutes PDF.' })
+    if (!date) return setStatus({ kind: 'error', text: 'Add the meeting date.' })
+    setBusy(true)
+    setStatus({ kind: 'info', text: 'Uploading…' })
+    const supabase = await getSupabase()
+    const path = `${date.slice(0, 4)}/${date}-${Math.random().toString(36).slice(2, 8)}.pdf`
+    try {
+      const { error: upErr } = await supabase.storage.from(MINUTES_BUCKET).upload(path, file, { contentType: 'application/pdf' })
+      if (upErr) throw minutesError(upErr)
+      const { error: rowErr } = await supabase
+        .from('meeting_minutes')
+        .insert({ meeting_date: date, title: title.trim() || 'Chapter Meeting', summary: summary.trim(), file_url: '', storage_path: path })
+      if (rowErr) {
+        await supabase.storage.from(MINUTES_BUCKET).remove([path]) // don't leave an orphaned file
+        throw minutesError(rowErr)
+      }
+      setStatus({ kind: 'ok', text: 'Posted. Only signed-in brothers can open it.' })
+      setFile(null)
+      setDate('')
+      setTitle('Chapter Meeting')
+      setSummary('')
+      e.target.reset()
+      onPosted()
+    } catch (err) {
+      setStatus({ kind: 'error', text: err.message || 'Upload failed. Check your connection and try again.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const input = 'rounded-md border border-ink/20 bg-night/40 px-3 py-2 text-ink placeholder:text-ink/40'
+  return (
+    <div className="mt-5 border-t border-ink/10 pt-4">
+      {!open ? (
+        <button type="button" onClick={() => setOpen(true)} className="text-sm font-semibold text-gold hover:text-gold-light">
+          + Add minutes (officers)
+        </button>
+      ) : (
+        <form onSubmit={submit} className="grid gap-3">
+          <label className="grid gap-1">
+            <span className="text-sm font-semibold">Minutes PDF</span>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={pick}
+              disabled={busy}
+              className="text-sm file:mr-3 file:rounded-full file:border-0 file:bg-gold file:px-4 file:py-2 file:font-semibold file:text-night"
+            />
+          </label>
+          <label className="grid gap-1">
+            <span className="text-sm font-semibold">Meeting date</span>
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} disabled={busy} className={input} />
+          </label>
+          <label className="grid gap-1">
+            <span className="text-sm font-semibold">Title</span>
+            <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} disabled={busy} className={input} />
+          </label>
+          <label className="grid gap-1">
+            <span className="text-sm font-semibold">Short summary (optional)</span>
+            <textarea value={summary} onChange={(e) => setSummary(e.target.value)} rows={2} maxLength={500} disabled={busy} className={input} />
+          </label>
+          <div className="flex items-center gap-4">
+            <button type="submit" disabled={busy} className="rounded-full bg-gold px-5 py-2 font-semibold text-night hover:bg-gold-light disabled:opacity-60">
+              {busy ? 'Uploading…' : 'Post minutes'}
+            </button>
+            <button type="button" onClick={() => setOpen(false)} disabled={busy} className="text-sm text-ink/60">
+              Cancel
+            </button>
+          </div>
+          <p className="text-xs text-ink/60">Private: stored where only signed-in brothers can open it.</p>
+          {status && (
+            <p
+              role={status.kind === 'error' ? 'alert' : 'status'}
+              className={`text-sm ${status.kind === 'error' ? 'text-red-300' : status.kind === 'ok' ? 'text-gold-light' : 'text-ink/75'}`}
+            >
+              {status.text}
+            </p>
+          )}
+        </form>
+      )}
+    </div>
+  )
+}
+
+// "Chapter_Meeting_Minutes_-_October_25_2026.pdf" -> "2026-10-25"
+function guessDate(name) {
+  const m = String(name).match(/(January|February|March|April|May|June|July|August|September|October|November|December)[\s_-]+(\d{1,2})[\s_,-]+(\d{4})/i)
+  if (!m) return ''
+  const month = new Date(`${m[1]} 1, 2000`).getMonth() + 1
+  return `${m[3]}-${String(month).padStart(2, '0')}-${m[2].padStart(2, '0')}`
+}
+
+function minutesError(err) {
+  const msg = String(err?.message || err || '')
+  if (/bucket not found/i.test(msg) || /storage_path/.test(msg)) {
+    return new Error('Private minutes aren’t set up yet. Run 20261129_private_meeting_minutes.sql in Supabase.')
+  }
+  if (/row-level security|policy|unauthorized|403/i.test(msg)) {
+    return new Error('The database didn’t accept it. Make sure your account is marked as an officer.')
+  }
+  if (/exceeded|too large|413/i.test(msg)) return new Error('That PDF is too large (25 MB max).')
+  return new Error(msg || 'Upload failed.')
 }
 
 function formatDate(d) {

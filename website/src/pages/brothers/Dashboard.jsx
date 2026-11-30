@@ -72,7 +72,7 @@ export default function Dashboard() {
 
         <div className="grid gap-6 sm:grid-cols-2 items-start">
           <FinancialStanding userId={user?.id} />
-          <MeetingMinutes />
+          <MeetingMinutes isOfficer={isOfficer} />
         </div>
 
         {isOfficer && (
