@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import PageBanner from '../../components/PageBanner'
 import { intent } from '../../lib/prefetch'
 import { useAuth, getSupabase } from '../../context/AuthContext'
@@ -8,6 +8,7 @@ import { FinancialStanding, MeetingMinutes } from '../../components/BrothersPane
 
 const SiteHealth = lazy(() => import('../../components/SiteHealth'))
 const MediaUpload = lazy(() => import('../../components/MediaUpload'))
+const DocumentsPanel = lazy(() => import('../../components/DocumentsPanel'))
 
 // Website Health and the photo/video upload form are officers only. The database enforces this too
 // (members.is_officer — see supabase/migrations/20261028_site_health_officers_only.sql and
@@ -37,6 +38,9 @@ function useIsOfficer(userId) {
 export default function Dashboard() {
   const { user, signOut } = useAuth()
   const isOfficer = useIsOfficer(user?.id)
+  // Committee pages link here as /brothers?committee=<slug> to open that committee's files.
+  const [params] = useSearchParams()
+  const committee = params.get('committee') || ''
 
   return (
     <div>
@@ -73,6 +77,12 @@ export default function Dashboard() {
         <div className="grid gap-6 sm:grid-cols-2 items-start">
           <FinancialStanding userId={user?.id} />
           <MeetingMinutes isOfficer={isOfficer} />
+        </div>
+
+        <div id="documents" className="mt-6 scroll-mt-24">
+          <Suspense fallback={<div className="skeleton h-40" />}>
+            <DocumentsPanel isOfficer={isOfficer} initialFilter={committee} />
+          </Suspense>
         </div>
 
         {isOfficer && (

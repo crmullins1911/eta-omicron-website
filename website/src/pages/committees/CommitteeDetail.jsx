@@ -63,11 +63,7 @@ export default function CommitteeDetail() {
         </h2>
 
         {!loading && documents.length === 0 && (
-          <p className="text-ink/70 italic">
-            No documents posted yet. Committee members can add forms and applications here by
-            uploading files to Supabase Storage and adding a row to the "committee_documents" table
-            (or via an admin form in the Brothers Only dashboard).
-          </p>
+          <p className="text-ink/70 italic">No documents posted yet.</p>
         )}
 
         <ul className="space-y-3">
@@ -83,6 +79,18 @@ export default function CommitteeDetail() {
             </li>
           ))}
         </ul>
+
+        <Link
+          to={`/brothers?committee=${committee.slug}#documents`}
+          data-track={`committee brothers files: ${committee.slug}`}
+          className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gold/40 bg-plum/50 p-4 hover:border-gold"
+        >
+          <span>
+            <span className="block font-semibold text-ink">Brothers: committee files</span>
+            <span className="block text-sm text-ink/70">Minutes, budgets and working documents for this committee are in Brothers Only.</span>
+          </span>
+          <span className="font-semibold text-gold-light">Open &rarr;</span>
+        </Link>
 
         <Link to="/committees" className="inline-block mt-8 text-ink font-semibold underline">
           &larr; Back to all committees
