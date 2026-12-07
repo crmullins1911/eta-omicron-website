@@ -13,10 +13,12 @@ export default function Login() {
 
   const navigate = useNavigate()
   const location = useLocation()
-  const from = location.state?.from?.pathname || '/brothers'
+  // Send them back where they were headed, including ?committee=… and #documents from a committee page.
+  const f = location.state?.from
+  const from = f?.pathname ? `${f.pathname}${f.search || ''}${f.hash || ''}` : '/brothers'
 
   if (session) {
-    return <Navigate to="/brothers" replace />
+    return <Navigate to={from} replace />
   }
 
   if (authError) return <AuthError error={authError} />

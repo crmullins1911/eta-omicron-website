@@ -112,6 +112,13 @@ function DuesSchedule({ highlight }) {
 const MINUTES_BUCKET = 'minutes'
 const SIGNED_LINK_SECONDS = 4 * 60 * 60
 const MAX_MINUTES_BYTES = 25 * 1024 * 1024
+// Word files need 20261207_brothers_documents.sql (it widens the "minutes" bucket).
+const MINUTES_TYPES = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+}
+const minutesExt = (name) => (String(name).match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase()
 
 async function loadMinutes(supabase) {
   let { data, error } = await supabase
@@ -209,13 +216,13 @@ function MinutesUpload({ onPosted }) {
   function pick(e) {
     const f = e.target.files?.[0] || null
     setStatus(null)
-    if (f && f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) {
+    if (f && !MINUTES_TYPES[minutesExt(f.name)]) {
       e.target.value = ''
-      return setStatus({ kind: 'error', text: 'Minutes must be a PDF.' })
+      return setStatus({ kind: 'error', text: 'Minutes must be a PDF or Word file.' })
     }
     if (f && f.size > MAX_MINUTES_BYTES) {
       e.target.value = ''
-      return setStatus({ kind: 'error', text: 'That PDF is over 25 MB. Compress it and try again.' })
+      return setStatus({ kind: 'error', text: 'That file is over 25 MB. Compress it and try again.' })
     }
     setFile(f)
     if (f && !date) {
@@ -226,14 +233,15 @@ function MinutesUpload({ onPosted }) {
 
   async function submit(e) {
     e.preventDefault()
-    if (!file) return setStatus({ kind: 'error', text: 'Choose the minutes PDF.' })
+    if (!file) return setStatus({ kind: 'error', text: 'Choose the minutes file (PDF or Word).' })
     if (!date) return setStatus({ kind: 'error', text: 'Add the meeting date.' })
     setBusy(true)
     setStatus({ kind: 'info', text: 'Uploading…' })
     const supabase = await getSupabase()
-    const path = `${date.slice(0, 4)}/${date}-${Math.random().toString(36).slice(2, 8)}.pdf`
+    const ext = minutesExt(file.name)
+    const path = `${date.slice(0, 4)}/${date}-${Math.random().toString(36).slice(2, 8)}.${ext}`
     try {
-      const { error: upErr } = await supabase.storage.from(MINUTES_BUCKET).upload(path, file, { contentType: 'application/pdf' })
+      const { error: upErr } = await supabase.storage.from(MINUTES_BUCKET).upload(path, file, { contentType: MINUTES_TYPES[ext] })
       if (upErr) throw minutesError(upErr)
       const { error: rowErr } = await supabase
         .from('meeting_minutes')
@@ -266,10 +274,10 @@ function MinutesUpload({ onPosted }) {
       ) : (
         <form onSubmit={submit} className="grid gap-3">
           <label className="grid gap-1">
-            <span className="text-sm font-semibold">Minutes PDF</span>
+            <span className="text-sm font-semibold">Minutes file (PDF or Word)</span>
             <input
               type="file"
-              accept="application/pdf,.pdf"
+              accept=".pdf,.doc,.docx"
               onChange={pick}
               disabled={busy}
               className="text-sm file:mr-3 file:rounded-full file:border-0 file:bg-gold file:px-4 file:py-2 file:font-semibold file:text-night"
@@ -326,7 +334,8 @@ function minutesError(err) {
   if (/row-level security|policy|unauthorized|403/i.test(msg)) {
     return new Error('The database didn’t accept it. Make sure your account is marked as an officer.')
   }
-  if (/exceeded|too large|413/i.test(msg)) return new Error('That PDF is too large (25 MB max).')
+  if (/mime|not supported/i.test(msg)) return new Error('Word minutes need the documents setup SQL (20261207_brothers_documents.sql) run in Supabase. PDFs work now.')
+  if (/exceeded|too large|413/i.test(msg)) return new Error('That file is too large (25 MB max).')
   return new Error(msg || 'Upload failed.')
 }
 
